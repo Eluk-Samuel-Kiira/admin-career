@@ -118,12 +118,16 @@ class CountryMailer
 
         $from = $this->from();
         if (!empty($from['address'])) {
-            $mailable->from($from['address'], $from['name'] ?: null);
+            // Use the seeker's name if the mailable exposes it (ApplicationEmail)
+            $fromName = property_exists($mailable, 'seekerName') && !empty($mailable->seekerName)
+                ? $mailable->seekerName . ' via ' . ($from['name'] ?: config('app.name'))
+                : ($from['name'] ?: null);
+
+            $mailable->from($from['address'], $fromName);
         }
 
-        // Reply-To belongs on the mailable, never on PendingMail.
         if ($this->replyTo) {
-            $mailable->replyTo($this->replyTo->address, $this->replyTo->name ?: null);
+            $mailable->replyTo($this->replyTo);
         }
     }
 
