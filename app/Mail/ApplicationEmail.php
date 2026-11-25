@@ -9,11 +9,6 @@ use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 
-/**
- * Professional "application on behalf of a seeker" email.
- * Shows as: "Samuel Kiira Eluk via Stardena Careers <noreply@...>"
- * Reply-To is the applicant, so the employer's reply goes straight to them.
- */
 class ApplicationEmail extends Mailable
 {
     /**
@@ -32,14 +27,11 @@ class ApplicationEmail extends Mailable
 
     public function envelope(): Envelope
     {
-        $from = new Address(
-            config('mail.from.address'),
-            $this->seekerName . ' via ' . config('app.name')
-        );
-
         return new Envelope(
-            from: new Address(config('mail.from.address'), $this->seekerName . ' via ' . config('app.name')),
-            replyTo: $this->seekerEmail ? [new Address($this->seekerEmail, $this->seekerName)] : [],
+            // NO `from:` here — CountryMailer sets it via $mailable->from(...)
+            replyTo: $this->seekerEmail
+                ? [new Address($this->seekerEmail, $this->seekerName)]
+                : [],
             subject: $this->emailSubject,
         );
     }
@@ -48,7 +40,7 @@ class ApplicationEmail extends Mailable
     {
         return new Content(
             view: 'emails.application',
-            text: 'emails.application_text',
+            text:  'emails.application_text',
         );
     }
 
