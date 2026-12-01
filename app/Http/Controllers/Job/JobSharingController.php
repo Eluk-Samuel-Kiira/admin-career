@@ -95,11 +95,16 @@ class JobSharingController extends Controller
             return response()->json(['success' => false, 'message' => 'Batch not found'], 404);
         }
 
+        $source = in_array($request->get('source'), ['whatsapp', 'linkedin', 'facebook'], true)
+            ? $request->get('source')
+            : 'whatsapp';
+
         return response()->json([
             'success'    => true,
             'part'       => $n,
-            'share_text' => $this->buildBatchShareText($batch),
+            'share_text' => $this->buildBatchShareText($batch, $source),
         ]);
+
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -209,7 +214,7 @@ class JobSharingController extends Controller
      *   10 jobs (headline, skills, deadline, blank line, link)
      *   CV / cover letter call at the very end
      */
-    private function buildBatchShareText(array $batch): string
+    private function buildBatchShareText(array $batch, string $source = 'whatsapp'): string
     {
         $jobs  = $batch['jobs'];
         $info  = $this->countryInfo($batch['country_code']);
@@ -238,8 +243,8 @@ class JobSharingController extends Controller
             $company = $this->cleanTitle((string) ($job->company?->name ?? ''));
             $where   = $this->locationText($job);
             $skills  = $this->formatSkills($job->skills);
-            $url     = $job->generateUrl();
-            $firstUrl ??= $url;
+            $url = $this->trackedUrl($job->generateUrl(), $batch['part'], $source);
+            $firstUrl ??= $this->trackedUrl($job->generateUrl(), $batch['part']);
 
             // Headline: "Title at Company - Location"
             $headline = $title
@@ -271,10 +276,31 @@ class JobSharingController extends Controller
 
         if ($firstUrl && ($p = parse_url($firstUrl)) && !empty($p['host'])) {
             $lines[] = '';
-            $lines[] = 'More jobs daily: ' . ($p['scheme'] ?? 'https') . '://' . $p['host'] . (isset($p['port']) ? ':' . $p['port'] : '') . '/jobs';
+            $lines[] = 'More jobs daily: ' . $this->trackedUrl(
+                ($p['scheme'] ?? 'https') . '://' . $p['host'] . (isset($p['port']) ? ':' . $p['port'] : '') . '/jobs',
+                $batch['part'],
+                $source
+            );
+
         }
 
         return rtrim(implode("\n", $lines));
+    }
+
+    /**
+     * Append UTM params so analytics can tell which channel the click came from.
+     * Defaults to WhatsApp; pass 'linkedin' / 'facebook' for other channels.
+     */
+    private function trackedUrl(string $url, int $part, string $source = 'whatsapp'): string
+    {
+        $sep = str_contains($url, '?') ? '&' : '?';
+
+        return $url . $sep . http_build_query([
+            'utm_source'   => $source,
+            'utm_medium'   => 'social',
+            'utm_campaign' => 'job_sharing',
+            'utm_content'  => 'part_' . $part,
+        ]);
     }
 
     /**
