@@ -331,6 +331,8 @@ Route::middleware(['auth'])->prefix('admin')->name('admin.')->group(function () 
     Route::get   ('/subscriptions/user-search',        [EmployerSubscriptionController::class, 'userSearch'])          ->name('employer-subscriptions.user-search');
     Route::post('/employer-subscriptions/{uuid}/extend', [EmployerSubscriptionController::class, 'extend'])
         ->name('admin.employer-subscriptions.extend');
+    Route::post('/employer-subscriptions/{uuid}/cancel', [EmployerSubscriptionController::class, 'cancel'])
+        ->name('employer-subscriptions.cancel');
 });
 
 

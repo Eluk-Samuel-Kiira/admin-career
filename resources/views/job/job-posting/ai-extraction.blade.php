@@ -278,7 +278,7 @@
                 }
 
                 img.extractedData = response.json.data;
-                combinedData = { ...combinedData, ...response.json.data };
+                combinedData = mergeImageExtractions(combinedData, response.json.data);
             }
 
             extractedData = combinedData;
@@ -327,6 +327,59 @@
             spinner?.classList.add('d-none');
             if (btnText) btnText.innerHTML = '<i class="ki-duotone ki-picture fs-3 me-1"></i>Extract from All Images';
         }
+    }
+
+    function mergeImageExtractions(accum, next) {
+        if (!accum || Object.keys(accum).length === 0) return { ...next };
+        if (!next) return accum;
+
+        const SCALARS = [
+            'job_title', 'company_name', 'duty_station', 'deadline', 'email', 'telephone',
+            'salary_amount', 'payment_period', 'currency', 'work_hours',
+            'employment_type', 'location_type', 'country_code',
+            'experience_level_name', 'education_level_name', 'industry_name',
+            'category_name', 'job_type_name', 'job_location_name', 'salary_range_name',
+            'meta_description', 'keywords', 'skills',
+            'is_whatsapp_contact', 'is_telephone_call',
+            'is_urgent', 'is_featured', 'is_cover_letter_required',
+            'is_academic_documents_required', 'is_application_required',
+        ];
+
+        const LISTS = ['responsibilities', 'qualifications'];
+
+        const out = { ...accum };
+
+        // Scalar: first non-empty wins (page 1 usually has the job title)
+        SCALARS.forEach(k => {
+            if (!out[k] && next[k]) out[k] = next[k];
+        });
+
+        // Lists: concatenate the <li> items across pages, dedupe by text
+        LISTS.forEach(k => {
+            const a = extractListItems(out[k]);
+            const b = extractListItems(next[k]);
+            const seen = new Set(a.map(t => t.toLowerCase()));
+            const merged = a.concat(b.filter(t => !seen.has(t.toLowerCase())));
+            if (merged.length) {
+                out[k] = '<ul>' + merged.map(t => `<li>${escapeHtml(t)}</li>`).join('') + '</ul>';
+            }
+        });
+
+        // Rich text (description, application_procedure): concatenate blocks
+        ['job_description', 'application_procedure'].forEach(k => {
+            if (next[k] && next[k].trim() !== '') {
+                out[k] = (out[k] || '') + next[k];
+            }
+        });
+
+        return out;
+    }
+
+    function extractListItems(html) {
+        if (!html) return [];
+        const div = document.createElement('div');
+        div.innerHTML = html;
+        return Array.from(div.querySelectorAll('li')).map(li => li.textContent.trim()).filter(Boolean);
     }
 
 

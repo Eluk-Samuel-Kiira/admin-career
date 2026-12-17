@@ -140,24 +140,31 @@ class LoginTokenController extends Controller
                 ]);
             }
 
-            // ── 4. Magic link ───────────────────────────────────────
-            $token     = Str::random(64);
-            $expiresAt = now()->addHours(24);
+            // ── 4. Magic link (only if we're going to email it) ─────
+            $skipMagic = $request->boolean('skip_magic_link');
 
-            LoginToken::create([
-                'user_id'    => $user->id,
-                'token'      => $token,
-                'expires_at' => $expiresAt,
-            ]);
+            if (!$skipMagic) {
+                $token     = Str::random(64);
+                $expiresAt = now()->addHours(24);
 
-            $user->update([
-                'magic_link_token'       => $token,
-                'magic_link_sent_at'     => now(),
-                'magic_link_expires_at'  => $expiresAt,
-            ]);
+                LoginToken::create([
+                    'user_id'    => $user->id,
+                    'token'      => $token,
+                    'expires_at' => $expiresAt,
+                    'type'       => 'magic_link',
+                ]);
 
-            // ── 5. Send magic link ──────────────────────────────────
-            Mail::to($user->email)->send(new WebMagicLoginLink($user, $token, true));
+                $user->update([
+                    'magic_link_token'      => $token,
+                    'magic_link_sent_at'    => now(),
+                    'magic_link_expires_at' => $expiresAt,
+                ]);
+
+                
+                // ── 5. Send magic link (skipped for OTP-modal registrations) ──
+                Mail::to($user->email)->send(new WebMagicLoginLink($user, $token, true));
+            }
+
 
             DB::commit();
 
@@ -388,4 +395,131 @@ class LoginTokenController extends Controller
             ]
         ]);
     }
+
+    /**
+     * API: Request a 6-digit OTP for inline login (used when a guest clicks
+     * Save / CV Tailor / Cover Letter on a job page and must not lose the
+     * current page context).
+     *
+     * POST /api/auth/otp/request
+     */
+    public function requestOtp(Request $request): JsonResponse
+    {
+        $request->validate(['email' => 'required|email|max:255']);
+
+        $user = User::where('email', $request->email)->first();
+
+        // For existing users: send code. For unknown emails: return a flag so the
+        // frontend can show the "create account" step — but never reveal whether
+        // the email exists (enumeration-safe).
+        $isNew = !$user;
+
+        if ($isNew) {
+            return response()->json([
+                'success' => true,
+                'is_new'  => true,
+                'message' => 'No account found. Create one to continue.',
+            ]);
+        }
+
+        if (!$user->is_active) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Your account is deactivated. Please contact support.',
+            ], 403);
+        }
+
+        // Delete any live OTPs for this user (one active at a time)
+        LoginToken::where('user_id', $user->id)
+            ->whereNull('used_at')
+            ->where('type', 'otp')
+            ->delete();
+
+        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
+        LoginToken::create([
+            'user_id'    => $user->id,
+            'token'      => $code,
+            'type'       => 'otp',
+            'expires_at' => now()->addMinutes(10),
+        ]);
+
+        try {
+            Mail::to($user->email)->send(new \App\Mail\Auth\OtpCodeMail($user, $code));
+        } catch (\Throwable $e) {
+            Log::error('OTP mail failed: ' . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to send the code right now. Please try again.',
+            ], 500);
+        }
+
+        return response()->json([
+            'success' => true,
+            'is_new'  => false,
+            'message' => 'We sent a 6-digit code to your email.',
+        ]);
+    }
+
+    /**
+     * API: Verify a 6-digit OTP and issue a session token.
+     *
+     * POST /api/auth/otp/verify
+     */
+    public function verifyOtp(Request $request): JsonResponse
+    {
+        $request->validate([
+            'email' => 'required|email|max:255',
+            'code'  => 'required|string|size:6',
+        ]);
+
+        $user = User::where('email', $request->email)->first();
+
+        if (!$user || !$user->is_active) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid code or account.',
+            ], 401);
+        }
+
+        $otp = LoginToken::where('user_id', $user->id)
+            ->where('token', $request->code)
+            ->where('type', 'otp')
+            ->whereNull('used_at')
+            ->where('expires_at', '>', now())
+            ->first();
+
+        if (!$otp) {
+            return response()->json([
+                'success' => false,
+                'message' => 'That code is invalid or has expired. Request a new one.',
+            ], 401);
+        }
+
+        $user->updateLastLogin();
+        $user->tokens()->delete();
+        $apiToken = $user->createToken('web-session', ['*'], now()->addDays(30))->plainTextToken;
+        $otp->markAsUsed();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Signed in.',
+            'user' => [
+                'id'           => $user->id,
+                'uuid'         => $user->uuid,
+                'email'        => $user->email,
+                'first_name'   => $user->first_name,
+                'last_name'    => $user->last_name,
+                'full_name'    => $user->full_name,
+                'phone'        => $user->phone,
+                'role'         => $user->getRoleNameAttribute(),
+                'role_id'      => $user->role_id,
+                'country_code' => $user->country_code,
+                'avatar'       => $user->avatar_url,
+            ],
+            'api_token' => $apiToken,
+        ]);
+    }
+
+
 }

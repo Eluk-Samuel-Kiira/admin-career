@@ -11,17 +11,17 @@ class LoginToken extends Model
 {
     use HasFactory;
 
-    protected $fillable = [
-        'user_id',
-        'token',
-        'expires_at',
-        'used_at'
-    ];
+    protected $fillable = ['user_id', 'token', 'type', 'expires_at', 'used_at'];
 
     protected $casts = [
         'expires_at' => 'datetime',
         'used_at' => 'datetime',
     ];
+
+    public function scopeOtp($query)
+    {
+        return $query->where('type', 'otp');
+    }
 
     public function user()
     {
