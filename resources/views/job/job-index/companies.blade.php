@@ -97,6 +97,14 @@
 .rich-editor-body h5 { font-size: 0.83em; font-weight: 600; margin: 1.5em 0; }
 .rich-editor-body h6 { font-size: 0.67em; font-weight: 600; margin: 1.67em 0; }
 .rich-editor-statusbar { font-size: 11px; font-family: monospace; color: #9ca3af; background: #f9fafb; border-top: 1px solid #e5e7eb; min-height: 24px; }
+
+#add_logo_paste_zone:focus,
+#edit_logo_paste_zone:focus {
+    border-color: #009ef7 !important;
+    background: #eef6ff !important;
+    outline: none;
+}
+
 </style>
 
 @can('view company')
@@ -265,14 +273,41 @@
                     
                     <div class="fv-row mb-7">
                         <label class="fw-semibold fs-6 mb-2">Logo</label>
-                        <div id="add_logo_preview" class="mb-3" style="display: none;">
-                            <img id="add_logo_image" src="" alt="Logo Preview" style="max-width: 100px; max-height: 100px; object-fit: cover; border-radius: 8px; border: 2px solid #e0e0e0;" />
-                            <button type="button" class="btn btn-sm btn-light-danger ms-2" onclick="clearAddLogo()">
-                                <i class="ki-duotone ki-cross fs-2"></i> Remove
-                            </button>
+
+                        {{-- Paste zone --}}
+                        <div id="add_logo_paste_zone"
+                            class="border border-dashed border-gray-400 rounded-3 p-4 mb-3 text-center"
+                            tabindex="0"
+                            style="cursor:pointer; background:#f8f9fa; transition:.15s;">
+                            <div id="add_logo_paste_hint" class="text-muted fs-7">
+                                <i class="ki-duotone ki-picture fs-2x mb-2 d-block">
+                                    <span class="path1"></span><span class="path2"></span>
+                                </i>
+                                <strong>Click here and press Ctrl+V</strong> to paste a copied image
+                                <div class="fs-8 mt-1">Or click the button below to choose a file</div>
+                            </div>
+
+                            <div id="add_logo_preview" class="d-none">
+                                <img id="add_logo_image" src="" alt="Logo Preview"
+                                    style="max-width: 100px; max-height: 100px; object-fit: contain; border-radius: 8px; border: 2px solid #e0e0e0;" />
+                                <div class="fs-8 text-muted mt-2" id="add_logo_filename"></div>
+                                <button type="button" class="btn btn-sm btn-light-danger mt-2" onclick="event.stopPropagation(); clearAddLogo()">
+                                    <i class="ki-duotone ki-cross fs-4 me-1"></i> Remove
+                                </button>
+                            </div>
                         </div>
-                        <input type="file" class="form-control form-control-solid" name="logo" id="add_logo_input" accept="image/*" required/>
-                        <div class="text-muted fs-7 mt-1">Upload company logo (JPEG, PNG, JPG, GIF, SVG, WEBP - Max 2MB)</div>
+
+                        {{-- Hidden real file input --}}
+                        <input type="file" name="logo" id="add_logo_input" class="d-none" accept="image/*" />
+
+                        <button type="button" class="btn btn-sm btn-light-primary" onclick="document.getElementById('add_logo_input').click()">
+                            <i class="ki-duotone ki-folder fs-4 me-1"><span class="path1"></span><span class="path2"></span></span></i>
+                            Choose file…
+                        </button>
+
+                        <div class="text-muted fs-7 mt-2">
+                            Paste (Ctrl+V) a copied image, or upload a file (JPEG, PNG, JPG, GIF, SVG, WEBP - Max 2MB)
+                        </div>
                     </div>
                     
                     <div class="fv-row mb-7">
@@ -445,16 +480,41 @@
                     
                     <div class="fv-row mb-7">
                         <label class="fw-semibold fs-6 mb-2">Logo</label>
-                        <div id="edit_logo_preview" class="mb-3">
-                            <img id="edit_logo_image" src="" alt="Logo" style="max-width: 100px; max-height: 100px; object-fit: cover; border-radius: 8px; border: 2px solid #e0e0e0; display: none;" />
-                            <button type="button" class="btn btn-sm btn-light-danger ms-2" id="edit_remove_logo_btn" style="display: none;" onclick="clearEditLogo()">
-                                <i class="ki-duotone ki-cross fs-2"></i> Remove
-                            </button>
+
+                        <div id="edit_logo_paste_zone"
+                            class="border border-dashed border-gray-400 rounded-3 p-4 mb-3 text-center"
+                            tabindex="0"
+                            style="cursor:pointer; background:#f8f9fa; transition:.15s;">
+                            <div id="edit_logo_paste_hint" class="text-muted fs-7">
+                                <i class="ki-duotone ki-picture fs-2x mb-2 d-block">
+                                    <span class="path1"></span><span class="path2"></span>
+                                </i>
+                                <strong>Click here and press Ctrl+V</strong> to paste a copied image
+                                <div class="fs-8 mt-1">Or keep the existing logo, or choose a file below</div>
+                            </div>
+
+                            <div id="edit_logo_preview" class="d-none">
+                                <img id="edit_logo_image" src="" alt="Logo"
+                                    style="max-width: 100px; max-height: 100px; object-fit: contain; border-radius: 8px; border: 2px solid #e0e0e0;" />
+                                <div class="fs-8 text-muted mt-2" id="edit_logo_filename"></div>
+                                <button type="button" class="btn btn-sm btn-light-danger mt-2" onclick="event.stopPropagation(); clearEditLogo()">
+                                    <i class="ki-duotone ki-cross fs-4 me-1"></i> Remove
+                                </button>
+                            </div>
                         </div>
-                        <input type="file" class="form-control form-control-solid" name="logo" id="edit_logo_input" accept="image/*"/>
-                        <div class="text-muted fs-7 mt-1">Upload new logo to replace existing (JPEG, PNG, JPG, GIF, SVG, WEBP - Max 2MB)</div>
+
+                        <input type="file" name="logo" id="edit_logo_input" class="d-none" accept="image/*" />
+
+                        <button type="button" class="btn btn-sm btn-light-primary" onclick="document.getElementById('edit_logo_input').click()">
+                            <i class="ki-duotone ki-folder fs-4 me-1"><span class="path1"></span><span class="path2"></span></i>
+                            Choose file…
+                        </button>
+
+                        <div class="text-muted fs-7 mt-2">
+                            Paste (Ctrl+V) a copied image, or upload a file (JPEG, PNG, JPG, GIF, SVG, WEBP - Max 2MB)
+                        </div>
                     </div>
-                    
+                                        
                     <div class="fv-row mb-7">
                         <label class="fw-semibold fs-6 mb-2">Website</label>
                         <input type="url" class="form-control form-control-solid" name="website" id="edit_website" />
@@ -631,54 +691,49 @@ function setupEventListeners() {
     // Add logo preview
     document.getElementById('add_logo_input')?.addEventListener('change', function(e) {
         const file = this.files[0];
-        const previewContainer = document.getElementById('add_logo_preview');
-        const previewImage = document.getElementById('add_logo_image');
-        
+        const preview = document.getElementById('add_logo_preview');
+        const hint    = document.getElementById('add_logo_paste_hint');
+        const img     = document.getElementById('add_logo_image');
+        const fname   = document.getElementById('add_logo_filename');
+
         if (file) {
             const reader = new FileReader();
-            reader.onload = function(e) {
-                previewImage.src = e.target.result;
-                previewContainer.style.display = 'block';
+            reader.onload = ev => {
+                img.src = ev.target.result;
+                fname.textContent = file.name + ' · ' + Math.round(file.size / 1024) + ' KB';
+                preview.classList.remove('d-none');
+                hint.classList.add('d-none');
             };
             reader.readAsDataURL(file);
         } else {
-            previewContainer.style.display = 'none';
-            previewImage.src = '';
+            preview.classList.add('d-none');
+            hint.classList.remove('d-none');
+            img.src = '';
+            fname.textContent = '';
         }
     });
 
     // Edit logo preview
     document.getElementById('edit_logo_input')?.addEventListener('change', function(e) {
-        const file = this.files[0];
-        const previewImage = document.getElementById('edit_logo_image');
-        const removeBtn = document.getElementById('edit_remove_logo_btn');
-        
+        const file    = this.files[0];
+        const preview = document.getElementById('edit_logo_preview');
+        const hint    = document.getElementById('edit_logo_paste_hint');
+        const img     = document.getElementById('edit_logo_image');
+        const fname   = document.getElementById('edit_logo_filename');
+
         if (file) {
             const reader = new FileReader();
-            reader.onload = function(e) {
-                previewImage.src = e.target.result;
-                previewImage.style.display = 'inline-block';
-                removeBtn.style.display = 'inline-block';
+            reader.onload = ev => {
+                img.src = ev.target.result;
+                fname.textContent = file.name + ' · ' + Math.round(file.size / 1024) + ' KB';
+                preview.classList.remove('d-none');
+                hint.classList.add('d-none');
             };
             reader.readAsDataURL(file);
-        } else {
-            const companyId = document.getElementById('edit_company_id').value;
-            if (companyId) {
-                fetch(`/admin/companies/${companyId}`)
-                    .then(res => res.json())
-                    .then(data => {
-                        if (data.logo_url && data.logo_url !== '/assets/media/avatars/blank.png') {
-                            previewImage.src = data.logo_url;
-                            previewImage.style.display = 'inline-block';
-                            removeBtn.style.display = 'inline-block';
-                        } else {
-                            previewImage.style.display = 'none';
-                            removeBtn.style.display = 'none';
-                        }
-                    })
-                    .catch(err => console.error('Error loading logo:', err));
-            }
         }
+        // No else branch — when the user clears the input, leave whatever's currently shown
+        // (either the pasted file or the existing logo). The "Remove" button is the only
+        // way to clear the preview.
     });
 
     // Reset add form on modal close
@@ -686,8 +741,7 @@ function setupEventListeners() {
         document.getElementById('addCompanyForm')?.reset();
         clearSearchableSelect('add_industry');
         clearSearchableSelect('add_location');
-        document.getElementById('add_logo_preview').style.display = 'none';
-        document.getElementById('add_logo_image').src = '';
+        window._jpLogoPaste.clearPreview('add');   // ← replaces the old inline cleanup
         richEditorClear('add_rich_editor');
     });
 }
@@ -696,20 +750,20 @@ function setupEventListeners() {
 // CLEAR LOGO FUNCTIONS
 // ================================================================
 function clearAddLogo() {
-    document.getElementById('add_logo_input').value = '';
-    document.getElementById('add_logo_preview').style.display = 'none';
-    document.getElementById('add_logo_image').src = '';
+    window._jpLogoPaste.clearPreview('add');
 }
 
 function clearEditLogo() {
-    document.getElementById('edit_logo_input').value = '';
-    document.getElementById('edit_logo_image').style.display = 'none';
-    document.getElementById('edit_remove_logo_btn').style.display = 'none';
+    window._jpLogoPaste.clearPreview('edit');
+    // keep the "remove_logo" hidden flag so the server deletes the existing logo
     const removeFlag = document.createElement('input');
     removeFlag.type = 'hidden';
     removeFlag.name = 'remove_logo';
     removeFlag.value = '1';
-    document.getElementById('editCompanyForm').appendChild(removeFlag);
+    const form = document.getElementById('editCompanyForm');
+    if (form && !form.querySelector('input[name="remove_logo"]')) {
+        form.appendChild(removeFlag);
+    }
 }
 
 function setSearchableSelectOptions(prefix, items, selectedId = null) {
@@ -1240,21 +1294,39 @@ window.editCompany = function(id) {
             // Load industries and locations - CRITICAL: pass the selected IDs
             loadFormData(data.country_code, true, data.industry_id, data.location_id);
             
-            // Show logo preview
-            const previewImage = document.getElementById('edit_logo_image');
-            const removeBtn = document.getElementById('edit_remove_logo_btn');
-            if (data.logo_url && data.logo_url !== '/assets/media/avatars/blank.png') {
-                previewImage.src = data.logo_url;
-                previewImage.style.display = 'inline-block';
-                removeBtn.style.display = 'inline-block';
-            } else {
-                previewImage.style.display = 'none';
-                removeBtn.style.display = 'none';
+            // ── Show logo preview: existing logo, or empty state ──
+            const preview   = document.getElementById('edit_logo_preview');
+            const hint      = document.getElementById('edit_logo_paste_hint');
+            const previewImg= document.getElementById('edit_logo_image');
+            const fname     = document.getElementById('edit_logo_filename');
+            const logoInput = document.getElementById('edit_logo_input');
+
+            // Reset the file input + pasted fallback so a fresh edit starts clean
+            if (logoInput) {
+                logoInput.value = '';
+                delete logoInput._pastedFile;
+                delete logoInput.dataset.pastedFile;
             }
-            
-            document.getElementById('edit_logo_input').value = '';
-            const existingFlag = document.querySelector('input[name="remove_logo"]');
+
+            // Clear any stale "remove_logo" flag from a previous edit
+            const existingFlag = document.querySelector('#editCompanyForm input[name="remove_logo"]');
             if (existingFlag) existingFlag.remove();
+
+            const hasLogo = data.logo_url
+                && data.logo_url !== '/assets/media/avatars/blank.png'
+                && !data.logo_url.endsWith('/blank.png');
+
+            if (hasLogo) {
+                previewImg.src = data.logo_url;
+                fname.textContent = '(existing logo)';
+                preview.classList.remove('d-none');
+                hint.classList.add('d-none');
+            } else {
+                previewImg.src = '';
+                fname.textContent = '';
+                preview.classList.add('d-none');
+                hint.classList.remove('d-none');
+            }
             
             new bootstrap.Modal(document.getElementById('kt_modal_edit_company')).show();
         })
@@ -1615,6 +1687,12 @@ document.getElementById('addCompanyForm')?.addEventListener('submit', function(e
     
     const formData = new FormData(this);
 
+    const logoInput = document.getElementById('add_logo_input');
+    if (logoInput && logoInput._pastedFile && logoInput.files.length === 0) {
+        formData.delete('logo');
+        formData.append('logo', logoInput._pastedFile, logoInput._pastedFile.name);
+    }
+
     fetch('/admin/companies', {
         method: 'POST',
         headers: {
@@ -1674,6 +1752,12 @@ document.getElementById('editCompanyForm')?.addEventListener('submit', function(
     const formData = new FormData(this);
     formData.append('_method', 'PUT');
 
+    const editLogoInput = document.getElementById('edit_logo_input');
+    if (editLogoInput && editLogoInput._pastedFile && editLogoInput.files.length === 0) {
+        formData.delete('logo');
+        formData.append('logo', editLogoInput._pastedFile, editLogoInput._pastedFile.name);
+    }
+
     const booleanFields = ['is_active', 'is_verified', 'is_gold', 'is_featured'];
     booleanFields.forEach(field => {
         const checkbox = document.querySelector(`#editCompanyForm input[name="${field}"]`);
@@ -1723,5 +1807,186 @@ function escapeHtml(text) {
     div.textContent = text;
     return div.innerHTML;
 }
+
+['add','edit'].forEach(prefix => {
+    const zone = document.getElementById(`${prefix}_logo_paste_zone`);
+    if (!zone) return;
+    zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('dragover'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+    zone.addEventListener('drop', e => {
+        e.preventDefault();
+        zone.classList.remove('dragover');
+        const file = e.dataTransfer.files[0];
+        if (file && file.type.startsWith('image/')) {
+            const input = document.getElementById(`${prefix}_logo_input`);
+            try {
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                input.files = dt.files;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            } catch (err) {}
+        }
+    });
+});
+</script>
+
+<script>
+    // ================================================================
+    // PASTE LOGO — CLIPBOARD IMAGE SUPPORT
+    // ================================================================
+    (function () {
+        'use strict';
+
+        // Validate a pasted File against the same rules the server applies
+        function isAcceptableImage(file) {
+            if (!file || !file.type) return false;
+            const allowed = ['image/jpeg','image/png','image/jpg','image/gif','image/svg+xml','image/webp'];
+            if (!allowed.includes(file.type)) return false;
+            if (file.size > 2 * 1024 * 1024) return false;   // 2 MB
+            return true;
+        }
+
+        // Give a pasted blob a sane filename — the server stores by extension
+        function normalizeName(file) {
+            const extFromType = {
+                'image/jpeg': 'jpg',
+                'image/png':  'png',
+                'image/gif':  'gif',
+                'image/svg+xml': 'svg',
+                'image/webp': 'webp',
+            }[file.type] || 'png';
+            const base = (file.name || 'pasted-logo').replace(/\.[^.]+$/, '');
+            return `${base}.${extFromType}`;
+        }
+
+        // Replace the file input's FileList with a single pasted File
+        // (works in all modern browsers via DataTransfer)
+        function putFileIntoInput(input, file) {
+            try {
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                input.files = dt.files;
+                return true;
+            } catch (e) {
+                console.warn('DataTransfer unsupported:', e);
+                return false;
+            }
+        }
+
+        // Wire a paste zone for a given prefix ('add' or 'edit')
+        function wirePasteZone(prefix) {
+            const zone   = document.getElementById(`${prefix}_logo_paste_zone`);
+            const input  = document.getElementById(`${prefix}_logo_input`);
+            const preview= document.getElementById(`${prefix}_logo_preview`);
+            const hint   = document.getElementById(`${prefix}_logo_paste_hint`);
+            const img    = document.getElementById(`${prefix}_logo_image`);
+            const fname  = document.getElementById(`${prefix}_logo_filename`);
+
+            if (!zone || !input) return;
+
+            // Click zone → focus it (so paste works) OR open file picker
+            zone.addEventListener('click', function (e) {
+                // If user clicked a button inside, don't intercept
+                if (e.target.closest('button')) return;
+                // If empty, focus so the paste event fires here; if already showing a preview,
+                // let the click open the file picker as a convenience
+                if (preview && !preview.classList.contains('d-none')) {
+                    input.click();
+                } else {
+                    zone.focus();
+                }
+            });
+
+            // Keyboard: Enter/Space → open file picker; Ctrl+V → browser paste (handled by paste event)
+            zone.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    input.click();
+                }
+            });
+
+            // Paste event — the actual magic
+            zone.addEventListener('paste', async function (e) {
+                const items = e.clipboardData?.items || [];
+                let imageItem = null;
+
+                for (const item of items) {
+                    if (item.kind === 'file' && item.type.startsWith('image/')) {
+                        imageItem = item;
+                        break;
+                    }
+                }
+
+                if (!imageItem) {
+                    // User pasted text or non-image — show a hint but don't error
+                    if (typeof window.showToast === 'function') {
+                        window.showToast('warning', 'Clipboard does not contain an image. Copy an image (right-click → Copy image) and try again.', 'No image');
+                    }
+                    return;
+                }
+
+                e.preventDefault();   // stop the browser from trying to insert the blob into the DOM
+
+                const rawFile = imageItem.getAsFile();
+                if (!isAcceptableImage(rawFile)) {
+                    if (typeof window.showToast === 'function') {
+                        window.showToast('error', 'That image is not supported or is larger than 2 MB. Try a smaller file.', 'Invalid image');
+                    }
+                    return;
+                }
+
+                const file = new File([rawFile], normalizeName(rawFile), { type: rawFile.type });
+
+                // Try to place it into the real file input so FormData picks it up
+                const placed = putFileIntoInput(input, file);
+                if (!placed) {
+                    // Fallback: store on a data attribute the submit handler will read
+                    input.dataset.pastedFile = '1';
+                    input._pastedFile = file;
+                }
+
+                // Show preview
+                const reader = new FileReader();
+                reader.onload = ev => {
+                    if (img) img.src = ev.target.result;
+                    if (fname) fname.textContent = file.name + ' · ' + Math.round(file.size / 1024) + ' KB';
+                    if (preview) preview.classList.remove('d-none');
+                    if (hint) hint.classList.add('d-none');
+                };
+                reader.readAsDataURL(file);
+
+                if (typeof window.showToast === 'function') {
+                    window.showToast('success', 'Logo pasted successfully.', 'Pasted');
+                }
+            });
+        }
+
+        // Expose helpers so the modal-close / clear handlers can use them
+        window._jpLogoPaste = {
+            clearPreview(prefix) {
+                const preview = document.getElementById(`${prefix}_logo_preview`);
+                const hint    = document.getElementById(`${prefix}_logo_paste_hint`);
+                const img     = document.getElementById(`${prefix}_logo_image`);
+                const fname   = document.getElementById(`${prefix}_logo_filename`);
+                const input   = document.getElementById(`${prefix}_logo_input`);
+
+                if (preview) preview.classList.add('d-none');
+                if (hint)    hint.classList.remove('d-none');
+                if (img)     img.src = '';
+                if (fname)   fname.textContent = '';
+                if (input) {
+                    input.value = '';
+                    delete input.dataset.pastedFile;
+                    delete input._pastedFile;
+                }
+            }
+        };
+
+        // Wire on DOM ready
+        document.addEventListener('DOMContentLoaded', function () {
+            wirePasteZone('add');
+            wirePasteZone('edit');
+        });
+    })();
 </script>
 @endpush

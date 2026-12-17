@@ -65,11 +65,12 @@
                         <div class="fv-row mb-5">
                             <label class="form-label fw-semibold">Upload Images <span class="text-muted">(max 5)</span></label>
                             <div id="multiImgDropZone" 
-                                 class="border border-2 border-dashed rounded-3 p-8 text-center bg-light cursor-pointer"
-                                 style="border-style:dashed !important;min-height:180px;"
-                                 onclick="document.getElementById('multiImgFileInput').click()"
-                                 ondrop="handleMultiImgDrop(event)" 
-                                 ondragover="event.preventDefault()">
+                                class="border border-2 border-dashed rounded-3 p-8 text-center bg-light cursor-pointer"
+                                tabindex="0"
+                                style="border-style:dashed !important;min-height:180px;"
+                                onclick="document.getElementById('multiImgFileInput').click()"
+                                ondrop="handleMultiImgDrop(event)" 
+                                ondragover="event.preventDefault()">
                                 <i class="ki-duotone ki-cloud-upload fs-2tx text-muted d-block mb-3"></i>
                                 <p class="mb-1 fw-semibold fs-6">Drop images here or click to browse</p>
                                 <p class="text-muted small mb-0">JPG, PNG, WEBP — max 5MB each • Up to 5 images</p>
@@ -182,3 +183,173 @@
     background: #f1faff !important;
 }
 </style>
+
+
+
+@push('scripts')
+<script>
+(function () {
+    'use strict';
+
+    const ALLOWED   = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    const MAX_BYTES = 5 * 1024 * 1024;   // 5 MB per image — matches the file-picker rule
+    const MAX_COUNT = 5;                  // matches the picker's 5-image cap
+
+    function normalizeName(file) {
+        const ext = {
+            'image/jpeg': 'jpg',
+            'image/png':  'png',
+            'image/gif':  'gif',
+            'image/webp': 'webp',
+        }[file.type] || 'png';
+        const base = (file.name || 'pasted-image').replace(/\.[^.]+$/, '');
+        return `${base}.${ext}`;
+    }
+
+    function isAcceptable(file) {
+        if (!file) return { ok: false, reason: 'No image in clipboard.' };
+        if (!ALLOWED.includes(file.type)) {
+            return { ok: false, reason: `Unsupported image type (${file.type}). Use JPG, PNG, GIF, or WEBP.` };
+        }
+        if (file.size > MAX_BYTES) {
+            return { ok: false, reason: `Image is ${Math.round(file.size/1024)} KB — exceeds the 5 MB limit.` };
+        }
+        return { ok: true };
+    }
+
+    function showToastMsg(msg, type = 'warning') {
+        if (typeof toast === 'function') {
+            toast(msg, type);
+        } else if (typeof window.showToast === 'function') {
+            window.showToast(type, msg);
+        } else {
+            console[type === 'danger' ? 'error' : 'log'](msg);
+        }
+    }
+
+    /**
+     * Push a File into uploadedImages the same way processMultipleImages() does.
+     * Reuses the existing gallery / preview pipeline, so no separate render path.
+     */
+    function addPastedImage(file) {
+        if (typeof uploadedImages === 'undefined') {
+            console.warn('[image-paste] uploadedImages array not found — is ai-extraction loaded?');
+            showToastMsg('Could not add the pasted image. Reload the page and try again.', 'danger');
+            return;
+        }
+
+        if (uploadedImages.length >= MAX_COUNT) {
+            showToastMsg(`You can add up to ${MAX_COUNT} images. Remove one first.`, 'warning');
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = ev => {
+            const base64 = ev.target.result.split(',')[1];
+            uploadedImages.push({
+                file,
+                base64,
+                previewUrl: ev.target.result,
+                extractedData: null,
+            });
+
+            // Reuse the existing gallery renderer + preview selection
+            if (typeof renderImageGallery === 'function') {
+                renderImageGallery();
+            }
+            // Update the count badge (if the modal shows it) — renderImageGallery doesn't do this
+            const badge = document.getElementById('imageCount');
+            if (badge) badge.textContent = `${uploadedImages.length} / ${MAX_COUNT}`;
+
+            // Auto-select the newly pasted image so the preview area shows it
+            if (typeof selectGalleryImage === 'function') {
+                selectGalleryImage(uploadedImages.length - 1);
+            }
+
+            showToastMsg('Image pasted into gallery.', 'success');
+        };
+        reader.onerror = () => {
+            showToastMsg('Could not read the pasted image. Please try again.', 'danger');
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function wirePasteZone() {
+        const zone = document.getElementById('multiImgDropZone');
+        if (!zone) return;
+        if (zone.dataset.pasteWired === '1') return;
+        zone.dataset.pasteWired = '1';
+
+        // Paste — the actual magic
+        zone.addEventListener('paste', function (e) {
+            const items = e.clipboardData?.items || [];
+            let imageItem = null;
+
+            for (const item of items) {
+                if (item.kind === 'file' && item.type.startsWith('image/')) {
+                    imageItem = item;
+                    break;
+                }
+            }
+
+            if (!imageItem) {
+                showToastMsg('Clipboard does not contain an image. Right-click an image → Copy image, then paste again.');
+                return;
+            }
+
+            e.preventDefault();
+
+            const rawFile = imageItem.getAsFile();
+            const check   = isAcceptable(rawFile);
+            if (!check.ok) {
+                showToastMsg(check.reason, 'danger');
+                return;
+            }
+
+            const file = new File([rawFile], normalizeName(rawFile), { type: rawFile.type });
+            addPastedImage(file);
+        });
+
+        // Focus the zone on hover so a paste after hovering works without clicking
+        zone.addEventListener('mouseenter', function () {
+            // Don't steal focus if the user is typing in an input
+            const active = document.activeElement;
+            if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+            // Also don't steal focus from contenteditable editors
+            if (active && active.getAttribute && active.getAttribute('contenteditable') === 'true') return;
+            zone.focus({ preventScroll: true });
+        });
+    }
+
+    // Also update the count badge when files are picked via the file input
+    function patchFileInputCounter() {
+        const input = document.getElementById('multiImgFileInput');
+        if (!input || input.dataset.counterPatched === '1') return;
+        input.dataset.counterPatched = '1';
+
+        input.addEventListener('change', () => {
+            // Give processMultipleImages() a tick to finish reading files
+            setTimeout(() => {
+                const badge = document.getElementById('imageCount');
+                if (badge && typeof uploadedImages !== 'undefined') {
+                    badge.textContent = `${uploadedImages.length} / ${MAX_COUNT}`;
+                }
+            }, 250);
+        });
+    }
+
+    // Wire when the modal opens (covers dynamic include / re-render)
+    document.addEventListener('shown.bs.modal', function (e) {
+        if (e.target?.id === 'imageExtractModal') {
+            wirePasteZone();
+            patchFileInputCounter();
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', function () {
+        wirePasteZone();
+        patchFileInputCounter();
+    });
+})();
+</script>
+@endpush

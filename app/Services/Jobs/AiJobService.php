@@ -418,8 +418,23 @@ PROMPT;
 
     protected function stripPageFurniture(string $text): string
     {
+        // \Log::info('We are looking for the job');
         $out = [];
-        $furniture = '/^\s*(skip to main content\.?|view more jobs|apply now|apply to position|apply|share|print|sign in|search for jobs|introduce yourself|join (our )?talent network|careers? (home|page)|back to (search|results)|accept( cookies)?|decline|read full privacy message|read more|follow us|english|help|.*page is loaded|.*careers loaded|.*privacy (policy|notice|settings).*|©.*)\s*$/i';
+        $furniture = '/^\s*('
+            . 'skip to main content\.?|view more jobs|apply now|apply to position|apply|share|print|sign in|'
+            . 'search for jobs|introduce yourself|join (our )?talent network|careers? (home|page)|'
+            . 'back to (search|results)|accept( cookies)?|decline|read full privacy message|read more|'
+            . 'follow us|english|help|.*page is loaded|.*careers loaded|.*privacy (policy|notice|settings).*|'
+            . '©.*|'
+            // ── greatugandajobs.com specific ──
+            . '-? ?dashboard|-? ?job detail|-? ?job board subscription|buy maps|notification board|'
+            . 'posted:.*|start publishing:.*|stop publishing.*|no of jobs:.*|want to subscribe|for free\?|'
+            . 'job search is better with email alerts|'
+            . 'join a focused community.*|'
+            . '### caution:.*|'
+            . 'some smart scams.*|'
+            . '.*subscribe so that you never miss out.*'
+            . ')\s*$/iu';
 
         foreach (preg_split('/\R/u', $text) as $line) {
             $t = trim($line);
@@ -1008,14 +1023,29 @@ PROMPT;
 
     protected function fetchUrlContent(string $url): string
     {
+
         if (!filter_var($url, FILTER_VALIDATE_URL)) {
             throw new \Exception('The provided URL is not valid.');
         }
 
         try {
-            $response = Http::withHeaders([
-                'User-Agent' => 'Mozilla/5.0 (compatible; JobBoardBot/1.0)',
-            ])->timeout(20)->get($url);
+                $response = Http::withHeaders([
+                    'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                    'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                    'Accept-Language' => 'en-US,en;q=0.9',
+                ])
+                ->connectTimeout(15)
+                ->timeout(30)
+                ->retry(3, 2000, function ($exception) {
+                    if ($exception instanceof \Illuminate\Http\Client\ConnectionException) {
+                        return true;
+                    }
+                    if ($exception instanceof \Illuminate\Http\Client\RequestException) {
+                        return in_array($exception->response->status(), [502, 503, 504], true);
+                    }
+                    return false;
+                })
+                ->get($url);
         } catch (\Exception $e) {
             throw new \Exception('This job posting does not exist - the URL could not be reached: ' . $e->getMessage());
         }
@@ -1080,16 +1110,33 @@ PROMPT;
         }
 
         $this->allowLongRun(300);
-
         $referenceData = $this->getReferenceData($country);
+
+        // First attempt — the full prompt
         $prompt = $this->buildImageExtractionPrompt($referenceData);
 
-        $result = $this->callWithFallback($model, $prompt, function ($m, $key) use ($prompt, $imageBase64) {
-            return $this->callAiApi($m, $key, $prompt, $imageBase64, true);
-        }, expectJson: true);
+        $result =   $this->callWithFallback(
+                        $model,
+                        $prompt,
+                        function ($m, $key) use ($prompt, $imageBase64) {
+                            return $this->callAiApi($m, $key, $prompt, $imageBase64, true);
+                        },
+                        expectJson: true,
+                        requireCapability: 'image'
+                    );
 
+        // If the model said "no job", retry once with a stripped-down prompt
         if (!empty($result['error'])) {
-            throw new \Exception($result['message'] ?? 'No job details could be read from the image.');
+            $simplified = $this->buildImageFallbackPrompt();
+            $retry = $this->callWithFallback($model, $simplified, function ($m, $key) use ($simplified, $imageBase64) {
+                return $this->callAiApi($m, $key, $simplified, $imageBase64, true);
+            }, expectJson: true);
+
+            if (empty($retry['error'])) {
+                $result = $retry;
+            } else {
+                throw new \Exception($result['message'] ?? 'No job details could be read from the image.');
+            }
         }
 
         $result = $this->coerceModelOutput($result);
@@ -1100,28 +1147,105 @@ PROMPT;
         return $this->applyGeorgiaFontToContentFields($result);
     }
 
+    protected function buildImageFallbackPrompt(): string
+    {
+        return <<<PROMPT
+        Read this image and return ONLY a JSON object with whatever job fields you can see.
+
+        Return null for fields you cannot find. Never invent. Never return an error object — even if you only see a job title or a company name, return that.
+
+        Required JSON structure (one object, no markdown, no commentary):
+        {
+        "job_title": "",
+        "company_name": "",
+        "duty_station": "",
+        "deadline": "",
+        "qualifications": "<ul><li>..</li></ul>",
+        "responsibilities": "<ul><li>..</li></ul>",
+        "application_procedure": "",
+        "email": "",
+        "telephone": "",
+        "employment_type": "",
+        "location_type": ""
+        }
+
+        Copy any visible text exactly. Put numbers in telephone, emails in email, addresses in application_procedure.
+        PROMPT;
+    }
+
     protected function buildImageExtractionPrompt(array $referenceData = []): string
     {
-        $referenceBlock = $this->formatReferenceListsForPrompt($referenceData);
+        $ref = $this->formatReferenceListsForPrompt($referenceData);
 
-        return "Extract all job information visible in this image. Preserve the EXACT text as shown - "
-            . "do not summarize or reword anything that is visible. Only generate content for fields that are completely absent.\n\n"
-            . "{$referenceBlock}\n\n"
-            . "RESPONSIBILITIES AND QUALIFICATIONS MUST BE HTML LISTS using <ul><li>...</li></ul>, never plain text with dashes or commas.\n\n"
-            . "Do NOT put emails, phone numbers, WhatsApp numbers or links inside job_description, responsibilities, qualifications or skills. "
-            . "Put them only in email / telephone / application_links. Several numbers go in telephone separated by commas (never \"/\", \"and\", \"or\"). "
-            . "Every application link (http or https) visible in the image goes in application_links as an array of full URLs. Emails and phone numbers are never links. "
-            . "Do not write any warning about paying money: one is added automatically.\n\n"
-            . $this->humanWritingRules() . "\n\n"
-            . "Never lengthen or pad text. If the image has no real description of the job, return null for job_description. "
-            . "Return ONLY one valid JSON object with these fields: job_title, company_name, job_description, responsibilities, qualifications, skills, "
-            . "application_procedure, application_links, email, telephone, is_whatsapp_contact, is_telephone_call, deadline (YYYY-MM-DD or null), duty_station, "
-            . "location_type, employment_type, salary_amount, payment_period, currency, work_hours, meta_description, keywords, experience_level_name, "
-            . "education_level_name, industry_name, category_name, job_type_name, job_location_name, salary_range_name, country_code, is_urgent, "
-            . "is_cover_letter_required, is_academic_documents_required, is_application_required. "
-            . "company_name is written exactly as shown; every other *_name field must be an exact value from the lists above, else null. "
-            . "No HTML attributes (no style, no class). If the image does not show a real job posting return "
-            . "{\"error\": true, \"message\": \"No job posting could be read from this image.\"}";
+        return <<<PROMPT
+        You are reading a job advertisement. Your only job is to extract what is written — do not summarise, do not reword.
+
+        DEFINITION OF "JOB ADVERT": this image is a job advert if it shows ANY of the following:
+        - a job title / position / role
+        - a company or organisation name AND hiring intent (e.g. "We are hiring", "Vacancy", "Jobs")
+        - a qualifications or responsibilities section
+        - an application procedure, email address, phone number or apply link
+        - a deadline or closing date
+
+        If ANY ONE of those is present, you MUST return the JSON object described below. Do NOT return the error object.
+
+        ONLY return the error object if the image is completely unrelated: a photograph of people or places with no text, a chart, a graph, a blank page, a login screen, a CAPTCHA, a meme, a receipt.
+
+        EXTRACTION RULES:
+        - Copy text exactly as written. Do not paraphrase.
+        - If a field is not present, set it to null — never invent content.
+        - Responsibilities and qualifications become HTML lists: <ul><li>...</li></ul>. If absent, return null.
+        - Put emails only in "email", phone numbers only in "telephone", links only in "application_links".
+        - "application_procedure" contains the "how to apply" instructions and address text as HTML <p> paragraphs (without the email/phone/link — those go in their own fields).
+        - Deadline format: YYYY-MM-DD. E.g. "31st December 2026" → "2026-12-31".
+        - Set is_whatsapp_contact true if a phone number is labelled WhatsApp. Set is_telephone_call true if a phone number is callable but not WhatsApp.
+        - Do not add payment warnings (the server adds those).
+        - For *_name fields, if a dropdown value is obvious from this list, use it exactly; otherwise null.
+
+        {$ref}
+
+        Output ONLY this JSON object (no markdown fences, no preamble, no trailing text):
+
+        {
+        "job_title": "string or null",
+        "company_name": "string or null",
+        "duty_station": "string or null",
+        "deadline": "YYYY-MM-DD or null",
+        "job_description": "HTML or null",
+        "responsibilities": "HTML <ul>...</ul> or null",
+        "qualifications": "HTML <ul>...</ul> or null",
+        "skills": "comma-separated or null",
+        "application_procedure": "HTML or null",
+        "application_links": [],
+        "email": null,
+        "telephone": null,
+        "is_whatsapp_contact": false,
+        "is_telephone_call": false,
+        "employment_type": null,
+        "location_type": null,
+        "salary_amount": null,
+        "payment_period": null,
+        "currency": null,
+        "work_hours": null,
+        "meta_description": null,
+        "keywords": null,
+        "experience_level_name": null,
+        "education_level_name": null,
+        "industry_name": null,
+        "category_name": null,
+        "job_type_name": null,
+        "job_location_name": null,
+        "salary_range_name": null,
+        "country_code": null,
+        "is_urgent": false,
+        "is_cover_letter_required": false,
+        "is_academic_documents_required": false,
+        "is_application_required": false
+        }
+
+        If and only if the image contains NOTHING job-related at all, return exactly:
+        {"error": true, "message": "No job posting could be read from this image."}
+        PROMPT;
     }
 
     /* =====================================================================
@@ -1511,12 +1635,15 @@ PROMPT;
      | Calling the models
      * ===================================================================== */
 
-    protected function callWithFallback(string $primaryModel, string $prompt, callable $callFn, bool $expectJson = true): array|string
-    {
+    protected function callWithFallback(
+        string $primaryModel,
+        string $prompt,
+        callable $callFn,
+        bool $expectJson = true,
+        ?string $requireCapability = null
+    ): array|string {
         $errors = [];
-
         $this->allowLongRun(300);
-
         $deadline = microtime(true) + self::CHAIN_DEADLINE_SECONDS;
 
         $models = array_values(array_unique(array_merge(
@@ -1527,6 +1654,16 @@ PROMPT;
         )));
 
         foreach ($models as $model) {
+            // ── NEW: skip models that can't do the required capability ──
+            if ($requireCapability !== null) {
+                $cfg = $this->getModelConfig($model);
+                $supports = $cfg['supports'] ?? [];
+                if (!in_array($requireCapability, $supports, true)) {
+                    $errors[$model] = "skipped: does not support {$requireCapability}";
+                    continue;
+                }
+            }
+
             if (!$this->isModelEnabled($model)) {
                 $errors[$model] = 'not enabled (missing or placeholder API key)';
                 continue;
@@ -1544,24 +1681,19 @@ PROMPT;
             $this->timeout = min(self::PER_MODEL_TIMEOUT_SECONDS, $remaining);
 
             $t0 = microtime(true);
-
             try {
                 $config = $this->getModelConfig($model);
-                $raw    = $callFn($model, $config['api_key']);
-
+                $raw = $callFn($model, $config['api_key']);
                 Log::info("AI call '{$model}' succeeded in " . round(microtime(true) - $t0, 1) . 's');
-
                 if (!$expectJson) {
                     return is_array($raw) ? $this->extractTextFromResult($raw) : (string) $raw;
                 }
-
                 return $this->parseJsonOrFail($raw, $model);
             } catch (\Throwable $e) {
-                $errorMessage   = $e->getMessage();
-                $cleanError     = preg_replace('/^API error \([^)]+\):\s*/', '', $errorMessage);
+                $errorMessage = $e->getMessage();
+                $cleanError = preg_replace('/^API error \([^)]+\):\s*/', '', $errorMessage);
                 $errors[$model] = $cleanError ?: $errorMessage;
                 $this->startCoolDown($model, $errorMessage);
-
                 Log::warning("AI call failed for model '{$model}' after " . round(microtime(true) - $t0, 1) . 's', [
                     'error' => mb_substr($errorMessage, 0, 300),
                 ]);
@@ -1569,7 +1701,7 @@ PROMPT;
         }
 
         throw new \Exception(json_encode([
-            'type'   => 'model_errors',
+            'type' => 'model_errors',
             'errors' => $errors,
         ]));
     }
@@ -1698,14 +1830,18 @@ PROMPT;
                     $generationConfig['responseMimeType'] = 'application/json';
                     $generationConfig['temperature'] = 0;
                 }
-                if (str_contains($modelName, '2.5-flash')) {
-                    $generationConfig['thinkingConfig'] = ['thinkingBudget' => 0];
-                } elseif (str_contains($modelName, 'gemini-3')) {
-                    $generationConfig['thinkingConfig'] = ['thinkingLevel' => 'minimal'];
-                }
+
+                // Removed thinkingConfig entirely — Gemini's defaults work.
+                // If you want to disable thinking for a specific model, uncomment ONE:
+                // if (str_starts_with($modelName, 'gemini-2.5')) {
+                //     $generationConfig['thinkingConfig'] = ['thinkingBudget' => 0];
+                // }
+                // elseif (str_starts_with($modelName, 'gemini-3')) {
+                //     $generationConfig['thinkingConfig'] = ['thinkingLevel' => 'low'];
+                // }
 
                 return [
-                    'contents'         => [['parts' => $parts]],
+                    'contents' => [['parts' => $parts]],
                     'generationConfig' => $generationConfig,
                 ];
 

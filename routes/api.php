@@ -76,13 +76,22 @@ Route::middleware(['verifycountry'])->group(function () {
     Route::post('/blogs/{id}/view', [BlogController::class, 'trackView']);
 
 
-
     // Auth Routes
     Route::prefix('auth')->group(function () {
         // Public routes
         Route::post('/register', [LoginTokenController::class, 'registerApi']);
         Route::post('/send-login-link', [LoginTokenController::class, 'sendLoginLinkApi']);
         Route::post('/verify-token', [LoginTokenController::class, 'verifyToken']);
+
+        Route::post('/otp/request', [LoginTokenController::class, 'requestOtp'])->middleware('throttle:5,1');
+        Route::post('/otp/verify',  [LoginTokenController::class, 'verifyOtp'])->middleware('throttle:10,1');
+
+        // Route::post('/application/send', [\App\Http\Controllers\Api\Auth\ApplicationSendController::class, 'send'])
+        //     ->middleware('throttle:10,1');
+    });
+
+    Route::middleware(['auth:sanctum', 'throttle:10,1'])->group(function () {
+        Route::post('/application/send', [\App\Http\Controllers\Api\Auth\ApplicationSendController::class, 'send']);
     });
 
     // Protected routes (require Sanctum token)
