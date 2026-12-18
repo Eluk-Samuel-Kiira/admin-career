@@ -726,6 +726,29 @@ class CvReviewRequestController extends Controller
                 ]);
             }
 
+            // ── Record a manual deposit when the admin marks the request as paid ──
+            $paidStatuses = ['paid', 'paid_ai', 'paid_human'];
+
+            if (in_array($newStatus, $paidStatuses, true)
+                && !in_array($oldStatus, $paidStatuses, true)
+                && !$req->covered_by_subscription
+                && !$this->hasDepositFor($req)
+            ) {
+                try {
+                    $this->recordManualDepositFor($req, $newStatus);
+                } catch (\Throwable $e) {
+                    \Log::error('Failed to record deposit during status update', [
+                        'id'      => $id,
+                        'status'  => $newStatus,
+                        'error'   => $e->getMessage(),
+                    ]);
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Status could not be changed because the payment record failed: ' . $e->getMessage(),
+                    ], 500);
+                }
+            }
+
             
             if ($req->status === 'completed') {
                 return response()->json([
@@ -1723,5 +1746,105 @@ class CvReviewRequestController extends Controller
             return response()->json(['success' => false, 'message' => 'Failed: ' . $e->getMessage()], 500);
         }
     }
+
+    /**
+     * Check if a deposit already exists for this CV review request.
+     * Uses deposit_ref uniqueness as the guard — no duplicate deposits.
+     */
+    protected function hasDepositFor(CvReviewRequest $req): bool
+    {
+        return \App\Models\Deposit::where('purpose_type', 'cv_review')
+            ->where('purpose_reference', $req->uuid)
+            ->exists();
+    }
+
+    /**
+     * Record a completed manual deposit for a CV review request whose status
+     * was moved to a paid tier via the admin status dropdown.
+     * Mirrors the deposit shape used by confirmPayment().
+     */
+    protected function recordManualDepositFor(CvReviewRequest $req, string $newStatus): void
+    {
+        // Resolve a payment method — 'Manual' or the first active
+        $paymentMethod = \App\Models\PaymentMethod::active()
+            ->where('code', 'manual')
+            ->first()
+            ?? \App\Models\PaymentMethod::active()->first();
+
+        if (!$paymentMethod) {
+            throw new \RuntimeException('No active payment method configured.');
+        }
+
+        $source = \App\Models\PaymentSource::active()
+            ->where('slug', 'cv_shortlisting')
+            ->first();
+
+        if (!$source) {
+            throw new \RuntimeException('cv_shortlisting payment source not configured. Run PaymentSourceSeeder.');
+        }
+
+        $amountCents = (int) $req->amount_cents;
+
+        // Free / subscriber requests → skip the deposit; there's no money to record
+        if ($amountCents < 1 || $req->covered_by_subscription) {
+            return;
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($req, $paymentMethod, $source, $amountCents, $newStatus) {
+            $deposit = \App\Models\Deposit::create([
+                'deposit_ref'         => (string) \Illuminate\Support\Str::uuid(),
+                'payment_method_id'   => $paymentMethod->id,
+                'currency_id'         => $req->currency_id,
+                'amount'              => $amountCents,
+                'fee'                 => 0,
+                'net_amount'          => $amountCents,
+                'deposit_method'      => 'cash',           // manual — default channel
+                'payment_channel'     => 'cash',
+                'source_id'           => $source->id,
+                'source_name_manual'  => 'Manual / Offline',
+                'purpose_type'        => 'cv_review',
+                'purpose_reference'   => $req->uuid,
+                'purpose_description' => $this->purposeDescription($newStatus),
+                'status'              => 'completed',
+                'is_manual'           => true,
+                'manual_reason'       => "Admin set status to {$newStatus}",
+                'deposit_date'        => now(),
+                'cleared_date'        => now(),
+                'reference_number'    => $req->payment_reference,
+                'source_reference'    => $req->payment_reference,
+                'depositor_id'        => $req->user_id,
+                'paid_by_user_id'     => $req->user_id,
+                'depositor_name'      => $req->user->name ?? 'Seeker',
+                'depositor_email'     => $req->user->email ?? null,
+                'depositor_phone'     => $req->user->phone ?? null,
+                'country_code'        => $req->country_code,
+                'verified_by'         => auth()->id(),
+                'verified_at'         => now(),
+                'created_by'          => auth()->id(),
+            ]);
+
+            // Credit the ledger
+            app(\App\Services\Payment\PaymentTransactionService::class)
+                ->recordDeposit($deposit->fresh());
+
+            \Log::info('[admin] CV review deposit recorded via status change', [
+                'cv_review_id' => $req->id,
+                'uuid'         => $req->uuid,
+                'deposit_ref'  => $deposit->deposit_ref,
+                'amount_cents' => $amountCents,
+                'new_status'   => $newStatus,
+            ]);
+        });
+    }
+
+        protected function purposeDescription(string $newStatus): string
+        {
+            return match ($newStatus) {
+                'paid_ai'    => 'CV Rewrite (AI) — admin marked paid',
+                'paid_human' => 'CV Rewrite (HR Expert) — admin marked paid',
+                'paid'       => 'CV Rewrite — admin marked paid',
+                default      => 'CV Review — admin marked paid',
+            };
+        }
 
 }

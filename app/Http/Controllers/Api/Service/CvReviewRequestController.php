@@ -148,6 +148,35 @@ class CvReviewRequestController extends Controller
             ], 422);
         }
 
+        // ── Gate: must be a real, readable CV (nothing is stored before this passes) ──
+        $cvText = $this->readCvTextForCheck($request, $user);
+
+        if (mb_strlen($cvText) < 100) {
+            return response()->json([
+                'success' => false,
+                'code'    => 'unreadable_cv',
+                'message' => 'We could not read any text in this file. Please upload a text-based PDF or Word CV (not a photo or scan). If you do not have a CV yet, create one first with the CV Builder on your dashboard.',
+                'action'  => 'cv_builder',
+            ], 422);
+        }
+
+        $check = $this->ai->checkIsCv($cvText);
+
+        if (!$check['is_cv']) {
+            Log::info('CV review rejected: not a CV', [
+                'user_id' => $user->id,
+                'reason'  => $check['reason'],
+                'checked' => $check['checked'],
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'code'    => 'not_a_cv',
+                'message' => 'This does not look like a CV. Please submit your real CV. If you do not have one yet, create it first by clicking CV Builder on your dashboard.',
+                'action'  => 'cv_builder',
+            ], 422);
+        }
+
         // ── Resolve job context (DB / manual / paste / none) ──────
         [$targetTitle, $targetCompany, $targetDescription] =
             $this->resolveTargetJob($request);
@@ -215,6 +244,34 @@ class CvReviewRequestController extends Controller
                 'message' => 'Failed to submit request: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /** Read the CV text WITHOUT storing anything. */
+    private function readCvTextForCheck(Request $request, User $user): string
+    {
+        try {
+            if ($request->hasFile('cv_file')) {
+                $file = $request->file('cv_file');
+                return trim($this->textExtractor->extract(
+                    $file->getRealPath(),
+                    $file->getMimeType() ?: 'application/pdf'
+                ));
+            }
+
+            $path = $request->input('existing_cv_path');
+            $owns = collect($user->seekerProfile->cv_files ?? [])->contains(fn ($c) => ($c['path'] ?? null) === $path);
+
+            if ($owns && Storage::disk('public')->exists($path)) {
+                return trim($this->textExtractor->extract(
+                    Storage::disk('public')->path($path),
+                    Storage::disk('public')->mimeType($path) ?: 'application/pdf'
+                ));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('CV pre-check: extraction failed', ['error' => $e->getMessage()]);
+        }
+
+        return '';
     }
 
     /**
@@ -332,6 +389,8 @@ class CvReviewRequestController extends Controller
             'generated_at' => now()->toISOString(),
         ]);
     }
+
+
 
 
     /**

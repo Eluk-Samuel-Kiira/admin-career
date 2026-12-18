@@ -103,28 +103,67 @@ class CvRewriteService
         );
 
         Log::info('CvRewriteService::generateFromText', [
-            'cv_len'      => strlen($cvText),
-            'prompt_len'  => strlen($prompt),
-            'job_title'   => $jobContext['job_title'] ?? null,
-            'job_desc_len'=> strlen((string) ($jobContext['job_description'] ?? '')),
+            'cv_len'       => strlen($cvText),
+            'prompt_len'   => strlen($prompt),
+            'job_title'    => $jobContext['job_title'] ?? null,
+            'job_desc_len' => strlen((string) ($jobContext['job_description'] ?? '')),
         ]);
 
-        $raw = $this->rotator->generate(
-            $prompt,
-            (int) ($options['max_tokens'] ?? 6144),
-            $options['providers'] ?? null,
-        );
+        return $this->generateHtmlWithRetry($prompt, $cvText, $gaps, $options, 'caller_text');
+    }
 
-        $html  = \App\Services\Jobs\CvHtmlSanitizer::clean($raw);
-        $words = str_word_count(strip_tags($html));
+    /**
+     * Call the AI, sanitize, validate, retry up to 3 times on failure.
+     * Escalates max_tokens on each retry — thinking models sometimes need more.
+     */
+    protected function generateHtmlWithRetry(
+        string $prompt,
+        string $cvText,
+        string $gaps,
+        array $options,
+        string $source
+    ): array {
+        $maxTokens = (int) ($options['max_tokens'] ?? 8192);
+        $lastError = null;
 
-        if ($words < 150) {
-            throw new \RuntimeException("The CV Rewriter returned too short a response ({$words} words).");
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            try {
+                $raw = $this->rotator->generate(
+                    $prompt,
+                    $maxTokens,
+                    $options['providers'] ?? null
+                );
+
+                $html  = \App\Services\Jobs\CvHtmlSanitizer::clean($raw);
+                $words = $this->countCvWords($html);
+
+                if ($words < 60) {
+                    throw new \RuntimeException("Too short ({$words} words).");
+                }
+
+                $this->assertCvComplete($html);
+                $this->enforceYearFacts($html, $cvText, $gaps);
+
+                return ['html' => $html, 'words' => $words, 'source' => $source];
+
+            } catch (\Throwable $e) {
+                $lastError = $e;
+                Log::warning('CvRewriteService: attempt failed', [
+                    'attempt'    => $attempt,
+                    'error'      => $e->getMessage(),
+                    'max_tokens' => $maxTokens,
+                ]);
+
+                // Escalate max_tokens for the next attempt
+                $maxTokens = min($maxTokens + 2048, 12288);
+            }
         }
 
-        $this->enforceYearFacts($html, $cvText, $gaps);
-
-        return ['html' => $html, 'words' => $words, 'source' => 'caller_text'];
+        throw new \RuntimeException(
+            'CV rewrite failed after 3 attempts: ' . ($lastError?->getMessage() ?? 'unknown'),
+            0,
+            $lastError
+        );
     }
 
     // ═════════════════════════════════════════════════════════════
@@ -141,7 +180,7 @@ class CvRewriteService
      */
     public function resolveCvText(CvReviewRequest $request, array $options = []): string
     {
-        $preferProfile = $options['prefer_profile'] ?? true;
+        $preferProfile = $options['prefer_profile'] ?? false;
 
         // ── 1. Pre-built text on the row (proxy-friendly) ──
         $explicit = $request->cv_text ?? null;
@@ -174,7 +213,7 @@ class CvRewriteService
                 $mime = Storage::disk('public')->mimeType($path) ?: 'application/pdf';
                 $text = trim($this->extractor->extract($abs, $mime));
 
-                if ($text !== '') {
+                if (mb_strlen($text) >= 200) {
                     Log::info('CvRewrite: extracted CV file', [
                         'uuid' => $request->uuid,
                         'path' => $path,
@@ -201,6 +240,22 @@ class CvRewriteService
         }
 
         return '';
+    }
+
+    /**
+     * Count words in CV HTML — a space is inserted where block tags were so
+     * "</td><td>" or "</h3><p>" don't glue adjacent words into one.
+     */
+    protected function countCvWords(string $html): int
+    {
+        $spaced = preg_replace(
+            '/<\/?(?:p|div|h[1-6]|tr|td|th|li|br|table)\b[^>]*>/i',
+            ' ',
+            $html
+        );
+        $text = html_entity_decode(strip_tags($spaced), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return (int) preg_match_all('/[\p{L}\p{N}][\p{L}\p{N}\'’.\-]*/u', $text);
     }
 
     /**
@@ -243,7 +298,7 @@ class CvRewriteService
         }
 
         // ── Skills ──
-        $skills = $this->decodeIfJson($profile->skills ?? []);
+        $skills = $this->decodeIfJson($profile->skills_array ?? $profile->skills ?? []);
         if (!empty($skills) && is_array($skills)) {
             $skillNames = array_values(array_filter(array_map(
                 fn ($s) => is_array($s) ? ($s['name'] ?? '') : (string) $s,
@@ -255,7 +310,7 @@ class CvRewriteService
         }
 
         // ── Experience ──
-        $experience = $this->decodeIfJson($profile->experience ?? []);
+        $experience = $this->decodeIfJson($profile->work_experience_array ?? $profile->experience ?? []);
         if (!empty($experience) && is_array($experience)) {
             $lines[] = "\nEXPERIENCE:";
             foreach ($experience as $job) {
@@ -277,7 +332,7 @@ class CvRewriteService
         }
 
         // ── Education ──
-        $education = $this->decodeIfJson($profile->education ?? []);
+        $education = $this->decodeIfJson($profile->education_array ?? $profile->education ?? []);
         if (!empty($education) && is_array($education)) {
             $lines[] = "\nEDUCATION:";
             foreach ($education as $edu) {
@@ -295,11 +350,14 @@ class CvRewriteService
         }
 
         // ── Certifications / languages ──
-        foreach (['certifications', 'languages'] as $field) {
-            $val = $this->decodeIfJson($profile->{$field} ?? null);
+        foreach ([
+            'certifications' => ['certifications_array', 'certifications'],
+            'languages'      => ['languages_array',      'languages'],
+        ] as $label => [$arrayField, $rawField]) {
+            $val = $this->decodeIfJson($profile->{$arrayField} ?? $profile->{$rawField} ?? null);
             if (empty($val) || !is_array($val)) continue;
 
-            $lines[] = "\n" . strtoupper($field) . ":";
+            $lines[] = "\n" . strtoupper($label) . ":";
             foreach ($val as $item) {
                 $lines[] = '- ' . (is_array($item) ? ($item['name'] ?? '') : (string) $item);
             }
@@ -344,22 +402,25 @@ class CvRewriteService
             'prompt_len' => strlen($prompt),
         ]);
 
-        $raw = $this->rotator->generate(
-            $prompt,
-            (int) ($options['max_tokens'] ?? 6144),
-            $options['providers'] ?? null,
-        );
+        return $this->generateHtmlWithRetry($prompt, $cvText, $gaps, $options, 'request');
+    }
 
-        $html  = \App\Services\Jobs\CvHtmlSanitizer::clean($raw);
-        $words = str_word_count(strip_tags($html));
-
-        if ($words < 150) {
-            throw new \RuntimeException("The CV Rewriter returned too short a response ({$words} words).");
+    /**
+     * Reject a CV that is clearly cut off — missing a mandatory section or
+     * ending mid-tag. Retry / next provider handles this cleanly.
+     */
+    protected function assertCvComplete(string $html): void
+    {
+        foreach (['PROFESSIONAL SUMMARY', 'PROFESSIONAL EXPERIENCE'] as $heading) {
+            if (stripos($html, $heading) === false) {
+                throw new \RuntimeException("Generated CV is missing the {$heading} section.");
+            }
         }
 
-        $this->enforceYearFacts($html, $cvText, $gaps);
-
-        return ['html' => $html, 'words' => $words, 'source' => 'request'];
+        // Cut-off detection: HTML must end with a closing tag
+        if (!preg_match('/<\/(?:p|div|table|h[1-6])>\s*$/i', trim($html))) {
+            throw new \RuntimeException('Generated CV looks cut off at the end.');
+        }
     }
 
     /**

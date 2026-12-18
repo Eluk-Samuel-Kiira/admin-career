@@ -179,23 +179,31 @@ class GeminiLetterRotator
         $endpoint = rtrim((string) config('ai.letter_gemini_endpoint'), '/');
         $model    = (string) config('ai.letter_gemini_model', 'gemini-3.8-flash');
 
-        $body = [                                    // ← define FIRST
-            'contents' => [[
-                'parts' => [['text' => $prompt]],
-            ]],
-            'generationConfig' => [
-                'maxOutputTokens' => $maxTokens,
-                'temperature'     => 0.8,
-            ],
+        $generationConfig = [
+            'maxOutputTokens' => $maxTokens,
+            'temperature'     => 0.8,
         ];
 
-        $url = "{$endpoint}/{$model}:generateContent?key={$apiKey}";   // ← define FIRST
+        // Thinking tokens eat the output budget on gemini 2.5 / 3 models.
+        // Set a small budget or 0 for Flash. Configurable via env.
+        $thinkingBudget = config('ai.letter_gemini_thinking_budget');
+        if ($thinkingBudget !== null) {
+            $generationConfig['thinkingConfig'] = ['thinkingBudget' => (int) $thinkingBudget];
+        }
 
-        Log::info('GeminiLetterRotator: sending request', [             // ← THEN log
+        $body = [
+            'contents'         => [['parts' => [['text' => $prompt]]]],
+            'generationConfig' => $generationConfig,
+        ];
+
+        $url = "{$endpoint}/{$model}:generateContent?key={$apiKey}";
+
+        Log::info('GeminiLetterRotator: sending request', [
             'model'      => $model,
             'url'        => preg_replace('/key=[^&]+/', 'key=***', $url),
             'body_bytes' => strlen(json_encode($body)),
-            'timeout'    => 90,
+            'max_tokens' => $maxTokens,
+            'thinking_budget' => $thinkingBudget,
         ]);
 
         $response = Http::timeout(90)
@@ -206,7 +214,46 @@ class GeminiLetterRotator
             throw new ProviderHttpException($response->status(), $response->body());
         }
 
-        return $response->json('candidates.0.content.parts.0.text');
+        $data = $response->json() ?? [];
+
+        // ── Safety / block check ──────────────────────────────────
+        $block = $data['promptFeedback']['blockReason'] ?? null;
+        if ($block) {
+            throw new \RuntimeException("Gemini blocked the prompt: {$block}");
+        }
+
+        $candidate = $data['candidates'][0] ?? null;
+        if (!$candidate) {
+            throw new \RuntimeException('Gemini returned no candidates.');
+        }
+
+        $finishReason = $candidate['finishReason'] ?? null;
+        $usage        = $data['usageMetadata'] ?? [];
+
+        Log::info('GeminiLetterRotator: response metadata', [
+            'finish_reason' => $finishReason,
+            'usage'         => $usage,
+            'thoughts_tokens' => $usage['thoughtsTokenCount'] ?? null,
+        ]);
+
+        // ── Read ALL parts, skip "thought" parts ──────────────────
+        $text = '';
+        foreach ($candidate['content']['parts'] ?? [] as $part) {
+            if (!empty($part['thought'])) {
+                continue;   // thinking model — skip the reasoning output
+            }
+            $text .= $part['text'] ?? '';
+        }
+
+        // ── Truncation → treat as failure, let rotator try next ──
+        if (in_array($finishReason, ['MAX_TOKENS', 'RECITATION', 'SAFETY'], true)) {
+            throw new \RuntimeException(
+                "Gemini stopped early: {$finishReason}"
+                . (!empty($usage['thoughtsTokenCount']) ? " (thoughts used {$usage['thoughtsTokenCount']} tokens)" : '')
+            );
+        }
+
+        return trim($text) !== '' ? $text : null;
     }
 
     /**
