@@ -49,6 +49,7 @@ return [
             'icon'      => 'ti-planet',
             'color'     => '#4285f4',
             'supports'  => ['text', 'image'],
+            'letter_gemini_thinking_budget' => env('AI_LETTER_GEMINI_THINKING_BUDGET', null),
         ],
 
         'grok' => [

@@ -66,15 +66,17 @@ class GenerateCvRewriteJob implements ShouldQueue
                 'attempt' => $this->attempts(),
                 'error'   => $e->getMessage(),
             ]);
-            throw $e;   // finally still runs, then Laravel retries
+            throw $e;
         } catch (\Throwable $e) {
-            \Log::warning('GenerateCvRewriteJob: terminal failure', [
+            // Retry on "too short", "incomplete", "MAX_TOKENS", etc.
+            // These are recoverable — the next attempt might get a clean response.
+            \Log::warning('GenerateCvRewriteJob: transient failure, will retry', [
                 'uuid'    => $req->uuid,
                 'attempt' => $this->attempts(),
                 'error'   => $e->getMessage(),
             ]);
+            throw $e;   // ← rethrow so Laravel retries per tries=3
         } finally {
-            // ALWAYS release the lock — success, retry, or terminal failure.
             \Cache::forget("cv-rewrite-running:{$req->id}");
         }
     }
