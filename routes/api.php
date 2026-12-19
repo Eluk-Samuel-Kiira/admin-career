@@ -37,7 +37,8 @@ Route::middleware(['verifycountry'])->group(function () {
     Route::get('/locations', [JobController::class, 'locations']);
     Route::get('/companies', [JobController::class, 'companies']);
 
-
+    Route::post('/contact/custom-plan', [\App\Http\Controllers\Api\Contact\CustomPlanController::class, 'send'])
+        ->middleware('throttle:5,1');
 
 
     // Company routes
@@ -111,7 +112,9 @@ Route::middleware(['verifycountry'])->group(function () {
 
         Route::get('/user/cv', [CvController::class, 'list']);            
         Route::delete('/user/cv', [CvController::class, 'delete']);
-            Route::get('/user/cv/download', [CvController::class, 'download'])->name('api.cv.download');
+        Route::get('/user/cv/download', [CvController::class, 'download'])->name('api.cv.download');
+        Route::get('/user/cv/profile-pdf', [\App\Http\Controllers\Api\Auth\CvProfilePdfController::class, 'download'])
+            ->name('api.user.profile-pdf');
 
     });
 
